@@ -94,7 +94,7 @@ glukgalon-bot/
 │   ├── lihat_db.py            # cetak isi tabel di terminal
 │   └── buat_zip.py            # kemas proyek jadi glukgalon-bot.zip
 ├── tests/               # pytest offline (AI palsu), 155 tes
-├── PANDUAN_SETUP.md     # Tahap 1: setup Gemini, Fonnte, ngrok, Antigravity, SQLite Viewer
+├── PANDUAN_SETUP.md     # Tahap 1: setup Gemini, Fonnte, ngrok, Antigravity, SQLite Viewer (Windows & macOS)
 ├── requirements.txt
 ├── .env.example
 └── .gitignore
@@ -102,34 +102,58 @@ glukgalon-bot/
 
 ---
 
-## 🚀 Instalasi
+## 🚀 Instalasi (sekali saja)
 
-Panduan langkah demi langkah lengkap (termasuk membuat API key Gemini dan menyambungkan Fonnte) ada di
-**[PANDUAN_SETUP.md](PANDUAN_SETUP.md)**. Ringkasnya:
+Panduan langkah demi langkah lengkap (membuat API key Gemini, menyambungkan Fonnte, ngrok, dan SQLite Viewer;
+untuk Windows dan macOS) ada di **[PANDUAN_SETUP.md](PANDUAN_SETUP.md)**. Ringkasnya, di folder proyek:
 
-Perintah di bawah untuk **Windows PowerShell** (terminal Google Antigravity):
-
+**Windows (PowerShell, terminal Google Antigravity):**
 ```powershell
 py -m venv venv
 .\venv\Scripts\Activate.ps1      # CMD: venv\Scripts\activate.bat
 # jika "running scripts is disabled": Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 pip install -r requirements.txt
 copy .env.example .env
-# isi GEMINI_API_KEY, FONNTE_TOKEN, OWNER_WA_NUMBER, OWNER_NAME, WARUNG_NAME
+```
+
+**macOS (Terminal):**
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+Lalu isi `.env` (`GEMINI_API_KEY`, `FONNTE_TOKEN`, `OWNER_WA_NUMBER`, `OWNER_NAME`, `WARUNG_NAME`) dan cek:
+```
 pytest -q                   # 155 passed (offline)
 ```
 
-## ▶️ Menjalankan FastAPI + ngrok
+## ▶️ Menjalankan server sehari-hari
 
+Bagian ini untuk **setelah setup di atas selesai** (venv, `.env`, nomor Fonnte, dan token sudah siap): cukup nyalakan
+server dan ngrok setiap kali ingin memakai bot. Butuh 2 terminal di folder proyek.
+
+**Terminal 1, server** (aktifkan venv dulu):
 ```powershell
-# Terminal 1 - server (venv aktif)
+# Windows
+.\venv\Scripts\Activate.ps1
 uvicorn app.main:app --reload --port 8000
+```
+```bash
+# macOS
+source venv/bin/activate
+uvicorn app.main:app --reload --port 8000
+```
 
-# Terminal 2 - tunnel publik
+**Terminal 2, tunnel publik** (sama di Windows dan macOS, tidak perlu venv):
+```
 ngrok http 8000
 ```
-Tempel `https://<subdomain>.ngrok-free.app/webhook` ke **Fonnte → Device → Edit → Webhook**, pastikan **Autoread ON**,
-lalu kirim `bantuan` dari WhatsApp pemilik ke nomor asisten.
+
+Jika URL ngrok berubah dari sebelumnya, tempel URL baru `https://<subdomain>.ngrok-free.app/webhook` ke
+**Fonnte → Device → Edit → Webhook** dan pastikan **Autoread ON**. Setelah itu kirim `bantuan` dari WhatsApp pemilik
+ke nomor asisten untuk mengecek. Berhenti dengan `Ctrl+C` di tiap terminal.
 
 ### Variabel `.env`
 
@@ -159,9 +183,9 @@ AI error, filter nomor asing, webhook duplikat, dan memastikan setiap balasan pu
 
 **2. Simulasi chat dengan Gemini asli (tanpa WhatsApp)** — server harus jalan:
 ```powershell
-python scripts\simulasi.py              # 17 skenario berurutan
-python scripts\simulasi.py --interaktif # ketik sendiri seperti di WA
-python scripts\simulasi.py --pengingat  # lihat pesan pengingat sekarang
+python scripts/simulasi.py              # 17 skenario berurutan
+python scripts/simulasi.py --interaktif # ketik sendiri seperti di WA
+python scripts/simulasi.py --pengingat  # lihat pesan pengingat sekarang
 ```
 
 Skenario yang dijalankan & hasil yang diharapkan:
@@ -184,7 +208,7 @@ Skenario yang dijalankan & hasil yang diharapkan:
 
 **3. Uji jalur webhook** (setelah ngrok jalan):
 ```powershell
-python scripts\kirim_webhook_palsu.py --url https://<subdomain>.ngrok-free.app/webhook --pesan "antrean"
+python scripts/kirim_webhook_palsu.py --url https://<subdomain>.ngrok-free.app/webhook --pesan "antrean"
 ```
 
 **4. Uji AI error**: isi `GEMINI_API_KEY` dengan key asal-asalan, restart, kirim pesanan → muncul balasan
@@ -196,14 +220,14 @@ python scripts\kirim_webhook_palsu.py --url https://<subdomain>.ngrok-free.app/w
 
 1. Pasang ekstensi **SQLite Viewer** (Florian Klampfer) dari panel Extensions di Google Antigravity.
 2. Klik `glukgalon.db` di Explorer → pilih tabel `pemilik`, `pesanan`, atau `detail_pesanan`.
-3. Tutup & buka lagi tab untuk melihat data terbaru. Alternatif terminal: `python scripts\lihat_db.py`.
+3. Tutup & buka lagi tab untuk melihat data terbaru. Alternatif terminal: `python scripts/lihat_db.py`.
 
 ---
 
 ## 📦 Membuat ZIP & push ke GitHub
 
 ```powershell
-python scripts\buat_zip.py          # -> ../glukgalon-bot.zip (tanpa .env, *.db, venv)
+python scripts/buat_zip.py          # -> ../glukgalon-bot.zip (tanpa .env, *.db, venv)
 
 git init
 git add .
