@@ -5,7 +5,8 @@ Aturan:
    Isi baris dan perintah yang harus diketik TIDAK boleh tebal.
 2. Setiap balasan punya "📌 Panduan / Langkah Selanjutnya:" di akhir dan
    "Lihat semua perintah: bantuan" sebagai langkah terakhir (kecuali balasan bantuan itu sendiri).
-3. Emoji hanya di judul (baris pertama), di bagian antrean (🏠 💧 📋), dan 📌 pada judul Panduan.
+3. Emoji hanya di judul (baris pertama), di bagian antrean (🏠 💧 📋), 📌 pada judul Panduan,
+   dan ⏳ pada blok Info jeda (v8).
    Langkah di Panduan bernomor (1. 2. 3.), contoh/keterangan berpoin "- ". Rincian memakai "- ".
 """
 
@@ -25,6 +26,10 @@ P2 = {**P, "id_pesanan": 8, "nama_pembeli": "Dina"}
 
 SEMUA = {
     "dicatat": t.pesanan_dicatat(P),
+    "ditahan": t.pesanan_ditahan(21, {k: v for k, v in P.items() if k not in ("id_pesanan", "status")}, 90),
+    "ditahan_koreksi": t.pesanan_ditahan(21, P, 90, ["Kamar: 5 → 8"]),
+    "diubah_jeda": t.pesanan_diubah(P, ["Kamar: 5 → 8"], jeda_detik=90),
+    "sudah_jeda": t.konfirmasi_sudah({"berhasil": [7], "sudah_sebelumnya": [], "tidak_ada": []}, [P2], jeda_detik=90),
     "klarifikasi": t.minta_klarifikasi(["Angka 5 dan 3 tidak berlabel: mana nomor kamar, mana jumlah galon?"], "dina 5, 3 kos pb"),
     "klarifikasi_ubah": t.klarifikasi_ubah(7, ["Jumlah galon Aqua belum disebut."]),
     "diubah": t.pesanan_diubah(P, ["Kamar: 5 → 8"]),
@@ -72,7 +77,7 @@ def test_ada_panduan_dan_semua_perintah(nama):
 
 def test_perintah_tidak_dibold():
     r = SEMUA["dicatat"]
-    assert "Jika ada yang keliru, ketik:* ubah 7 [data yang benar]" in r
+    assert "Jika masih ada yang keliru, ketik:* ubah 7 [data yang benar]" in r
     assert "*ubah 7" not in r and "*sudah 7" not in r
     assert "Jika galon sudah diantar, ketik:* sudah 7 atau sudah tujuh" in r
     assert "Lihat semua perintah:* bantuan" in r
@@ -94,6 +99,8 @@ def test_emoji_hanya_di_judul_antrean_dan_panduan(nama):
     for baris in isi:
         if any(x in baris for x in ("🏠", "💧", "📋")):   # bagian antrean dibiarkan
             continue
+        if baris.startswith("⏳ *Info:*"):                 # blok info jeda
+            continue
         assert not EMOJI.search(baris), f"{nama}: emoji di isi -> {baris!r}"
     for baris in panduan:
         assert baris != "", f"{nama}: baris kosong di dalam panduan"
@@ -113,9 +120,48 @@ def test_rincian_pakai_poin():
 def test_panduan_bernomor_dengan_contoh_berpoin():
     r = SEMUA["dicatat"].split(PANDUAN)[1].strip("\n")
     assert r.split("\n") == [
-        "1. *Jika ada yang keliru, ketik:* ubah 7 [data yang benar]",
+        "1. *Jika masih ada yang keliru, ketik:* ubah 7 [data yang benar]",
         "  - *Contoh:* ubah 7 kamar 8 jumlah 3",
         "2. *Jika galon sudah diantar, ketik:* sudah 7 atau sudah tujuh",
         "  - *Lebih dari satu:* sudah 7, 8",
         "3. *Lihat semua perintah:* bantuan",
     ]
+
+
+def test_pesanan_ditahan_sesuai_draft():
+    d = {"nama_pembeli": "Dina", "nama_kos": "Anggrek", "no_kamar": "7", "items": [{"merk": "Aqua", "jumlah": 2}]}
+    assert t.pesanan_ditahan(21, d, 90) == """✅ *PESANAN #21 DICATAT — GLUKGALON*
+
+- *Nama Pembeli:* Dina
+- *Nama Kos:* Anggrek
+- *No. Kamar:* 7
+- *Daftar Galon:*
+  - Aqua × 2
+- *Total:* 2 galon
+- *Status:* Belum Dikirim
+
+⏳ *Info:* pesanan disimpan otomatis dalam 1 menit 30 detik.
+- *Sudah benar:* biarkan saja, atau ketik ya
+- *Ada yang salah:* kirim koreksi, contoh: kamar 8 jumlah 3
+- *Tidak jadi:* ketik batal
+
+📌 *Panduan / Langkah Selanjutnya:*
+1. *Jika masih ada yang keliru, ketik:* ubah 21 [data yang benar]
+  - *Contoh:* ubah 21 kamar 8 jumlah 3
+2. *Jika galon sudah diantar, ketik:* sudah 21 atau sudah dua puluh satu
+  - *Lebih dari satu:* sudah 21, 22
+3. *Lihat semua perintah:* bantuan"""
+
+
+def test_info_jeda_ubah_dan_sudah():
+    r = SEMUA["diubah_jeda"]
+    assert "⏳ *Info:* perubahan disimpan otomatis dalam 1 menit 30 detik." in r
+    assert "- *Masih salah:* ketik ubah 7 [data yang benar]" in r and "- *Tidak jadi diubah:* ketik batal" in r
+    r = SEMUA["sudah_jeda"]
+    assert "⏳ *Info:* #7 akan ditandai sudah diantar dalam 1 menit 30 detik." in r
+    assert "- *Salah nomor:* ketik batal" in r
+
+
+def test_tanpa_jeda_tidak_ada_info():
+    for nama in ("dicatat", "diubah", "sudah_sisa", "sudah_kosong"):
+        assert "⏳" not in SEMUA[nama] and "Sudah benar" not in SEMUA[nama]

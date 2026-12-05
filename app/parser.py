@@ -32,12 +32,21 @@ KATA_ISI_INTERVAL = {"tiap", "setiap", "per", "jadi", "ke", "menjadi", "saya", "
 SATUAN_MENIT = {"menit", "mnt", "mnit", "m", "min", "mins", "minute", "minutes"}
 SATUAN_JAM = {"jam", "j", "hour", "hours"}
 
+KATA_SEMUA = {"semua", "semuanya", "smua", "semua", "all"}
+RE_SEMUA_SUDAH = re.compile(r"^\s*(?:semua|semuanya)\s+(?:sudah|sdh|udah)(?:\s+(?:diantar|dikirim|terkirim))?\s*[.!]*\s*$", re.I)
+
 RE_BATAL = re.compile(r"^\s*(?:batal|batalkan|cancel)\s*[.!]*\s*$", re.I)
+# "ya" opsional: menyimpan data yang sedang ditahan tanpa menunggu jeda habis
+RE_YA = re.compile(
+    r"^\s*(?:ya|iya|y|yes|yup|ok|oke|okay|okey|sip|siap|benar|betul|bener|simpan|lanjut|"
+    r"nggih|inggih|enggih|injih|iyo|yo|leres)(?:\s+(?:simpan|benar|betul|bener|sudah benar))?"
+    r"\s*[.!]*\s*$", re.I)
 
 
 @dataclass
 class Perintah:
-    jenis: str  # "sudah" | "ubah" | "antrean" | "bantuan" | "batal" | "pesanan" | "format_salah"
+    jenis: str  # "sudah" | "sudah_semua" | "sudah_belum_jelas" | "ubah" | "interval" | "antrean" | "bantuan"
+    #             | "batal" | "konfirmasi" | "pesanan" | "format_salah"
     nomor: list[int] = field(default_factory=list)
     sisa: str = ""
     perintah_asal: str = ""
@@ -48,6 +57,10 @@ def kenali_perintah(teks: str) -> Perintah:
 
     if RE_BATAL.match(teks):
         return Perintah("batal")
+    if RE_YA.match(teks):
+        return Perintah("konfirmasi")
+    if RE_SEMUA_SUDAH.match(teks):
+        return Perintah("sudah_semua")
     if RE_ANTREAN.match(teks):
         return Perintah("antrean")
     if RE_BANTUAN.match(teks):
@@ -64,18 +77,24 @@ def kenali_perintah(teks: str) -> Perintah:
             if any(t in SATUAN_JAM for t in sisa_tok):
                 nilai *= 60
             return Perintah("interval", nomor=[nilai])
-        return Perintah("format_salah", perintah_asal="interval")
+        # mis. "ingatkan limo menit" (bahasa daerah) -> dibaca AI
+        return Perintah("format_salah", perintah_asal="interval", sisa=m.group("sisa").strip())
 
     m = RE_SUDAH.match(teks)
     if m:
         tokens = [t for t in tokenize(m.group("sisa")) if t not in KATA_ISI]
         if not tokens:
             return Perintah("format_salah", perintah_asal="sudah")
+        if set(tokens) <= KATA_SEMUA:
+            return Perintah("sudah_semua")
         nomor = ambil_daftar_angka(" ".join(tokens))
         if nomor:
             return Perintah("sudah", nomor=nomor)
-        # "sudah dibayar sherlly 5 ..." -> BUKAN konfirmasi, lanjut sebagai pesanan baru
-        return Perintah("pesanan")
+        # "sudah dibayar sherlly 5, kos pb le mineral" -> jelas pesanan baru
+        if set(tokens) & (_KATA_MERK | {"kos", "kost", "kosan", "kamar", "kmr"}):
+            return Perintah("pesanan")
+        # mis. "sudah loro karo telu" (bahasa daerah) -> biar AI yang memutuskan
+        return Perintah("sudah_belum_jelas", sisa=m.group("sisa").strip())
 
     m = RE_UBAH.match(teks)
     if m:
@@ -86,7 +105,8 @@ def kenali_perintah(teks: str) -> Perintah:
             tokens.pop(0)
         nilai, pakai = parse_angka_dari(tokens, 0)
         if nilai is None:
-            return Perintah("format_salah", perintah_asal="ubah")
+            # mis. "ubah siji kamar wolu" (bahasa daerah) -> dibaca AI; kosong -> contoh format
+            return Perintah("format_salah", perintah_asal="ubah", sisa=sisa if len(tokens) > 1 else "")
         # potong teks asli setelah token nomor
         data_baru = _sisa_setelah_token(sisa, tokens[:pakai])
         if not data_baru.strip(" ,.:-"):

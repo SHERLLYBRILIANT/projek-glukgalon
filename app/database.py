@@ -163,14 +163,28 @@ def _row_ke_dict(conn, row: sqlite3.Row) -> dict:
     return data
 
 
+def reservasi_id_pesanan() -> int:
+    """Pesan nomor pesanan berikutnya TANPA menyimpan pesanan.
+
+    Dipakai saat pesanan masih ditahan (jeda sebelum disimpan permanen) supaya nomor
+    yang ditampilkan ke pemilik tidak berubah. Jika pesanan dibatalkan, nomornya dilewati.
+    """
+    with koneksi() as conn:
+        conn.execute("INSERT INTO sqlite_sequence (name, seq) SELECT 'pesanan', "
+                     "COALESCE((SELECT MAX(id_pesanan) FROM pesanan), 0) "
+                     "WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'pesanan')")
+        conn.execute("UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = 'pesanan'")
+        return conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'pesanan'").fetchone()[0]
+
+
 def simpan_pesanan(id_pemilik: int, nama_pembeli: str, nama_kos: str, no_kamar: str,
-                   items: list[dict], pesan_asli: str) -> dict:
+                   items: list[dict], pesan_asli: str, id_pesanan: int | None = None) -> dict:
     with koneksi() as conn:
         cur = conn.execute(
-            """INSERT INTO pesanan (id_pemilik, nama_pembeli, nama_kos, no_kamar,
+            """INSERT INTO pesanan (id_pesanan, id_pemilik, nama_pembeli, nama_kos, no_kamar,
                                     pesan_asli, status, waktu_catat)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (id_pemilik, nama_pembeli[:50], nama_kos[:100], str(no_kamar)[:10],
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (id_pesanan, id_pemilik, nama_pembeli[:50], nama_kos[:100], str(no_kamar)[:10],
              pesan_asli, STATUS_BELUM, sekarang()),
         )
         id_pesanan = cur.lastrowid

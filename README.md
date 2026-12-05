@@ -4,8 +4,9 @@
 Prototipe untuk *Jogja AI Innovation Sprint 2026 (AI Center of Excellence)*.
 
 Pemilik warung cukup mengetik satu pesan bebas ke nomor WhatsApp GlukGalon, misalnya
-`sherlly, 5, kos pb, le mineral, 2`. GlukGalon memahami pesan itu dengan Google Gemini, menyimpannya
-ke SQLite, membalas konfirmasi rapi, lalu **mengingatkan setiap jam** selama masih ada galon yang belum diantar.
+`sherlly, 5, kos pb, le mineral, 2`. GlukGalon memahami pesan itu dengan Google Gemini, menampilkan hasil bacaannya, menahannya
+1 menit 30 detik agar pemilik sempat mengoreksi, lalu menyimpannya ke SQLite dan **mengingatkan secara berkala**
+selama masih ada galon yang belum diantar.
 
 ---
 
@@ -16,7 +17,7 @@ ke SQLite, membalas konfirmasi rapi, lalu **mengingatkan setiap jam** selama mas
 | F-01 | Hanya nomor pemilik terdaftar yang diproses | `pemilik.no_wa` dicek di `/webhook` dan `handler.py`; nomor lain diabaikan |
 | F-02 | Ekstraksi pesanan dari teks bebas | Gemini (`google-genai`) + *structured JSON output*; mendukung beberapa merk per pesanan |
 | F-03 | Klarifikasi bila data kurang/ambigu | Validasi Python + deteksi angka tanpa label (mis. `sherlly 5, 3 kos pb …`) |
-| F-04 | Simpan + konfirmasi `PESANAN #N DICATAT` | `pesanan` + `detail_pesanan` |
+| F-04 | **Ditahan 1 menit 30 detik sebelum disimpan (human-in-the-loop)** | Hasil bacaan AI tampil sebagai `PESANAN #N DICATAT` (nomor sudah dipesan) dengan blok `⏳ Info` yang menyebut sisa waktu jeda. Selama jeda pemilik bisa mengirim koreksi (`kamar 8 jumlah 3`) atau `batal`. Tanpa koreksi, data **otomatis** disimpan ke `pesanan` + `detail_pesanan` tanpa balasan tambahan (hemat kuota). `ya` opsional untuk menyimpan seketika |
 | F-05 | `ubah <nomor> <data>` | Tanpa AI untuk pola `kamar/jumlah/merk/nama/kos`; kalimat bebas memakai Gemini |
 | F-06 | Pengingat gabungan tiap 1 jam | APScheduler; 1 pesan berisi semua antrean; hanya di jam buka warung |
 | F-06b | Durasi pengingat diatur pemilik lewat chat (v2) | `ingatkan [1–60] menit`; batas 1–60 menit, default 60; disimpan di DB & langsung berlaku tanpa restart |
@@ -24,6 +25,10 @@ ke SQLite, membalas konfirmasi rapi, lalu **mengingatkan setiap jam** selama mas
 
 Aturan penting:
 - **Angka terbilang selalu jadi angka**: `lima` → `5`, `dua belas` → `12` (jumlah, kamar, nomor pada `ubah`/`sudah`).
+- **Bahasa daerah** (Jawa, Sunda, dll.) dipahami oleh Gemini. Jika Gemini ragu, bot bertanya balik (mis. "Apakah maksud Ibu 1 galon Aqua?") alih-alih menebak.
+- **Human-in-the-loop dengan jeda 1 menit 30 detik**: pesanan baru, `ubah`, dan `sudah` tidak langsung disimpan permanen. Pemilik melihat hasilnya; diam berarti setuju, koreksi atau `batal` membatalkan. Tidak ada balasan tambahan, jadi kuota Fonnte tidak bertambah.
+- **`sudah semua`** menandai seluruh antrean sudah diantar.
+- **Perintah yang tidak terbaca aturan kode** (mis. `sudah papat`, `ubah siji kamar wolu`, `ingatkan limo menit`) dibaca oleh Gemini. Jika Gemini ragu, bot menampilkan contoh format, tidak menebak.
 - **Jebakan kata "sudah"**: `sudah dibayar sherlly …` atau `sherlly sudah bayar dua aqua …` tetap dicatat sebagai **pesanan baru**. Konfirmasi antar hanya jika setelah `sudah` **hanya ada nomor pesanan**.
 - Setiap balasan diakhiri bagian **`📌 Panduan / Langkah Selanjutnya:`**. Langkahnya bernomor (1. 2. 3.),
   contoh/keterangan di bawah tiap langkah berpoin `- `, dan langkah terakhir selalu
@@ -33,7 +38,7 @@ Aturan penting:
   isi dan perintah yang diketik ditulis biasa. Aturan ini dijaga oleh `tests/test_format.py`.
 - Jika Gemini limit/timeout, bot membalas pesan "layanan AI sedang sibuk" + instruksi kirim ulang 1–2 menit lagi. Perintah `sudah`, `antrean`, dan `ubah` sederhana **tetap jalan tanpa AI**.
 
-Perintah lain: `antrean` (lihat antrean), `bantuan` (menu), `batal` (buang draf yang sedang diklarifikasi),
+Perintah lain: `antrean` (lihat antrean), `bantuan` (menu), `batal` (batalkan pesanan/perubahan yang masih dalam jeda atau draf klarifikasi), `ya` (opsional: simpan seketika),
 `pengingat` (lihat durasi pengingat), `ingatkan <1–60> menit` (ubah durasi; angka boleh terbilang).
 
 ---
@@ -94,7 +99,7 @@ glukgalon-bot/
 │   ├── lihat_db.py            # cetak isi tabel di terminal
 │   └── buat_zip.py            # kemas proyek jadi glukgalon-bot.zip
 ├── tests/               # pytest offline (AI palsu), 155 tes
-├── PANDUAN_SETUP.md     # Tahap 1: setup Gemini, Fonnte, ngrok, Antigravity, SQLite Viewer (Windows & macOS)
+├── PANDUAN_SETUP.md     # Tahap 1: setup Gemini, Fonnte, ngrok, Antigravity, SQLite Viewer
 ├── requirements.txt
 ├── .env.example
 └── .gitignore
@@ -102,58 +107,34 @@ glukgalon-bot/
 
 ---
 
-## 🚀 Instalasi (sekali saja)
+## 🚀 Instalasi
 
-Panduan langkah demi langkah lengkap (membuat API key Gemini, menyambungkan Fonnte, ngrok, dan SQLite Viewer;
-untuk Windows dan macOS) ada di **[PANDUAN_SETUP.md](PANDUAN_SETUP.md)**. Ringkasnya, di folder proyek:
+Panduan langkah demi langkah lengkap (termasuk membuat API key Gemini dan menyambungkan Fonnte) ada di
+**[PANDUAN_SETUP.md](PANDUAN_SETUP.md)**. Ringkasnya:
 
-**Windows (PowerShell, terminal Google Antigravity):**
+Perintah di bawah untuk **Windows PowerShell** (terminal Google Antigravity):
+
 ```powershell
 py -m venv venv
 .\venv\Scripts\Activate.ps1      # CMD: venv\Scripts\activate.bat
 # jika "running scripts is disabled": Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 pip install -r requirements.txt
 copy .env.example .env
+# isi GEMINI_API_KEY, FONNTE_TOKEN, OWNER_WA_NUMBER, OWNER_NAME, WARUNG_NAME
+pytest -q                   # 197 passed (offline)
 ```
 
-**macOS (Terminal):**
-```bash
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-```
+## ▶️ Menjalankan FastAPI + ngrok
 
-Lalu isi `.env` (`GEMINI_API_KEY`, `FONNTE_TOKEN`, `OWNER_WA_NUMBER`, `OWNER_NAME`, `WARUNG_NAME`) dan cek:
-```
-pytest -q                   # 155 passed (offline)
-```
-
-## ▶️ Menjalankan server sehari-hari
-
-Bagian ini untuk **setelah setup di atas selesai** (venv, `.env`, nomor Fonnte, dan token sudah siap): cukup nyalakan
-server dan ngrok setiap kali ingin memakai bot. Butuh 2 terminal di folder proyek.
-
-**Terminal 1, server** (aktifkan venv dulu):
 ```powershell
-# Windows
-.\venv\Scripts\Activate.ps1
+# Terminal 1 - server (venv aktif)
 uvicorn app.main:app --reload --port 8000
-```
-```bash
-# macOS
-source venv/bin/activate
-uvicorn app.main:app --reload --port 8000
-```
 
-**Terminal 2, tunnel publik** (sama di Windows dan macOS, tidak perlu venv):
-```
+# Terminal 2 - tunnel publik
 ngrok http 8000
 ```
-
-Jika URL ngrok berubah dari sebelumnya, tempel URL baru `https://<subdomain>.ngrok-free.app/webhook` ke
-**Fonnte → Device → Edit → Webhook** dan pastikan **Autoread ON**. Setelah itu kirim `bantuan` dari WhatsApp pemilik
-ke nomor asisten untuk mengecek. Berhenti dengan `Ctrl+C` di tiap terminal.
+Tempel `https://<subdomain>.ngrok-free.app/webhook` ke **Fonnte → Device → Edit → Webhook**, pastikan **Autoread ON**,
+lalu kirim `bantuan` dari WhatsApp pemilik ke nomor asisten.
 
 ### Variabel `.env`
 
@@ -183,16 +164,17 @@ AI error, filter nomor asing, webhook duplikat, dan memastikan setiap balasan pu
 
 **2. Simulasi chat dengan Gemini asli (tanpa WhatsApp)** — server harus jalan:
 ```powershell
-python scripts/simulasi.py              # 17 skenario berurutan
-python scripts/simulasi.py --interaktif # ketik sendiri seperti di WA
-python scripts/simulasi.py --pengingat  # lihat pesan pengingat sekarang
+python scripts\simulasi.py              # skenario berurutan
+python scripts\simulasi.py --interaktif # ketik sendiri seperti di WA
+python scripts\simulasi.py --pengingat  # lihat pesan pengingat sekarang
 ```
 
 Skenario yang dijalankan & hasil yang diharapkan:
 
 | Pesan pemilik | Harapan |
 |---|---|
-| `sherlly, 5, kos pb, le mineral, 2` | ✅ Dicatat: kamar 5, Le Minerale ×2 |
+| `sherlly, 5, kos pb, le mineral, 2` | ✅ Pesanan #1 dicatat, disimpan otomatis dalam 1 menit 30 detik |
+| `ya` *(opsional)* | ✅ Disimpan seketika |
 | `sherlly sudah bayar dua aqua kamar 5 kos melati` | ✅ Dicatat (bukan konfirmasi), Aqua ×**2**, kamar **5** |
 | `dina kamar tujuh kos anggrek dua le minerale satu aqua` | ✅ Dicatat: kamar **7**, 2 merk |
 | `sudah dibayar sherlly 5, 3 kos pb le mineral` | ❓ Klarifikasi: angka 5 & 3 mana kamar/jumlah, **tidak disimpan** |
@@ -208,7 +190,7 @@ Skenario yang dijalankan & hasil yang diharapkan:
 
 **3. Uji jalur webhook** (setelah ngrok jalan):
 ```powershell
-python scripts/kirim_webhook_palsu.py --url https://<subdomain>.ngrok-free.app/webhook --pesan "antrean"
+python scripts\kirim_webhook_palsu.py --url https://<subdomain>.ngrok-free.app/webhook --pesan "antrean"
 ```
 
 **4. Uji AI error**: isi `GEMINI_API_KEY` dengan key asal-asalan, restart, kirim pesanan → muncul balasan
@@ -220,14 +202,14 @@ python scripts/kirim_webhook_palsu.py --url https://<subdomain>.ngrok-free.app/w
 
 1. Pasang ekstensi **SQLite Viewer** (Florian Klampfer) dari panel Extensions di Google Antigravity.
 2. Klik `glukgalon.db` di Explorer → pilih tabel `pemilik`, `pesanan`, atau `detail_pesanan`.
-3. Tutup & buka lagi tab untuk melihat data terbaru. Alternatif terminal: `python scripts/lihat_db.py`.
+3. Tutup & buka lagi tab untuk melihat data terbaru. Alternatif terminal: `python scripts\lihat_db.py`.
 
 ---
 
 ## 📦 Membuat ZIP & push ke GitHub
 
 ```powershell
-python scripts/buat_zip.py          # -> ../glukgalon-bot.zip (tanpa .env, *.db, venv)
+python scripts\buat_zip.py          # -> ../glukgalon-bot.zip (tanpa .env, *.db, venv)
 
 git init
 git add .
@@ -243,7 +225,7 @@ Sebelum `git add`, jalankan `git status` dan pastikan `.env` serta `glukgalon.db
 ## ⚠️ Batasan prototipe
 
 - Fonnte bukan API resmi WhatsApp: tidak ada tombol/list, kuota paket gratis terbatas, nomor asisten harus tetap online.
-- Draf klarifikasi disimpan di memori server (hilang jika server restart, kedaluwarsa 30 menit).
+- Draf klarifikasi (kedaluwarsa 30 menit) dan data yang masih dalam jeda 1 menit 30 detik disimpan di memori server. Saat server dimatikan normal, data dalam jeda langsung disimpan; jika server mati mendadak, data dalam jeda bisa hilang.
 - URL ngrok gratis bisa berubah tiap dijalankan ulang (kecuali memakai dev domain tetap).
 
 Tim: Sherlly Briliant Saputri & Syafiqka Emalinda Aflikha.

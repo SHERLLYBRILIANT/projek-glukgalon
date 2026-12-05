@@ -2,12 +2,14 @@
 
 Aturan tampilan (v5):
 - Emoji hanya di judul paling atas, kecuali (a) bagian antrean (baris pesanan 🏠 💧 dan "📋 Antrean")
-  dan (b) 📌 pada judul bagian Panduan.
+  (b) 📌 pada judul bagian Panduan, dan (c) ⏳ pada blok Info jeda (v8).
 - Rincian/daftar memakai poin "- ".
 - *Tebal* HANYA untuk judul/label di AWAL baris; isi dan perintah yang diketik ditulis biasa.
 - SETIAP balasan diakhiri "📌 Panduan / Langkah Selanjutnya:" berisi baris "📌 Lihat semua perintah: bantuan"
   (kecuali balasan bantuan itu sendiri). Di dalam Panduan: hanya judulnya yang ber-📌; langkahnya
   bernomor (1. 2. 3.) dan keterangan/contoh di bawah tiap langkah berpoin "- " (menjorok).
+- Balasan yang ditahan dulu (pesanan baru, ubah, sudah) memuat blok "⏳ *Info:*" sebelum Panduan:
+  kapan disimpan otomatis, lalu pilihan "Sudah benar" / koreksi / batal. Tidak tampil jika jeda 0.
 """
 
 from __future__ import annotations
@@ -76,17 +78,58 @@ def _ringkas_satu_baris(p: dict) -> str:
 
 
 # ------------------------------------------------------------- 1. dicatat
-def pesanan_dicatat(p: dict) -> str:
+def teks_jeda(detik: int) -> str:
+    menit, sisa = divmod(int(detik), 60)
+    if menit and sisa:
+        return f"{menit} menit {sisa} detik"
+    return f"{menit} menit" if menit else f"{sisa} detik"
+
+
+def _info_jeda(kalimat: str, *pilihan: str) -> str:
+    """Blok info untuk balasan yang ditahan dulu sebelum disimpan permanen."""
+    return "\n".join([f"⏳ *Info:* {kalimat}", "- *Sudah benar:* biarkan saja, atau ketik ya",
+                      *(f"- {x}" for x in pilihan)])
+
+
+def pesanan_dicatat(p: dict, jeda_detik: int = 0, perubahan: list[str] | None = None) -> str:
     n = p["id_pesanan"]
+    bagian = [f"✅ *PESANAN #{n} DICATAT — GLUKGALON*"]
+    if perubahan:
+        bagian.append("*Sudah dikoreksi:*\n" + _daftar(perubahan))
+    bagian.append(_rincian(p))
+    if jeda_detik:
+        bagian.append(_info_jeda(
+            f"pesanan disimpan otomatis dalam {teks_jeda(jeda_detik)}.",
+            "*Ada yang salah:* kirim koreksi, contoh: kamar 8 jumlah 3",
+            "*Tidak jadi:* ketik batal",
+        ))
+    bagian.append(_panduan(
+        f"*Jika masih ada yang keliru, ketik:* ubah {n} [data yang benar]",
+        f"- *Contoh:* ubah {n} kamar 8 jumlah 3",
+        f"*Jika galon sudah diantar, ketik:* sudah {n} atau sudah {_terbilang_kecil(n)}",
+        f"- *Lebih dari satu:* sudah {n}, {n + 1}",
+    ))
+    return _gabung(*bagian)
+
+
+# ------------------------------------------------ 1a. ditahan sebelum disimpan
+def pesanan_ditahan(n: int, d: dict, jeda_detik: int, perubahan: list[str] | None = None) -> str:
+    """Human-in-the-loop tanpa balasan tambahan: hasil bacaan AI tampil, disimpan setelah jeda."""
+    p = {**d, "id_pesanan": n, "status": "belum dikirim"}
+    return pesanan_dicatat(p, jeda_detik, perubahan)
+
+
+def tidak_ada_yang_ditahan() -> str:
     return _gabung(
-        f"✅ *PESANAN #{n} DICATAT — GLUKGALON*",
-        _rincian(p),
-        _panduan(
-            f"*Jika ada yang keliru, ketik:* ubah {n} [data yang benar]",
-            f"- *Contoh:* ubah {n} kamar 8 jumlah 3",
-            f"*Jika galon sudah diantar, ketik:* sudah {n} atau sudah {_terbilang_kecil(n)}",
-            f"- *Lebih dari satu:* sudah {n}, {n + 1}",
-        ),
+        "ℹ️ *TIDAK ADA DATA YANG MENUNGGU DISIMPAN*",
+        _panduan("*Untuk mencatat pesanan, kirim chat pesanannya, contoh:* sherlly kamar 5 kos pb 2 aqua"),
+    )
+
+
+def disimpan_sekarang() -> str:
+    return _gabung(
+        "✅ *DATA DISIMPAN — GLUKGALON*",
+        _panduan("*Lihat antrean, ketik:* antrean"),
     )
 
 
@@ -120,15 +163,20 @@ def klarifikasi_ubah(id_pesanan: int, poin: list[str]) -> str:
 
 
 # -------------------------------------------------------------- 3. ubah
-def pesanan_diubah(p: dict, perubahan: list[str]) -> str:
+def pesanan_diubah(p: dict, perubahan: list[str], jeda_detik: int = 0) -> str:
     n = p["id_pesanan"]
     ubah = _daftar(perubahan) if perubahan else "- (tidak ada data yang berbeda)"
     return _gabung(
         f"✏️ *PESANAN #{n} DIPERBARUI — GLUKGALON*",
         "*Yang diubah:*\n" + ubah,
         "*Data terbaru:*\n" + _rincian(p),
+        _info_jeda(
+            f"perubahan disimpan otomatis dalam {teks_jeda(jeda_detik)}.",
+            f"*Masih salah:* ketik ubah {n} [data yang benar]",
+            "*Tidak jadi diubah:* ketik batal",
+        ) if jeda_detik else "",
         _panduan(
-            f"*Jika masih salah, ketik:* ubah {n} [data yang benar]",
+            *([] if jeda_detik else [f"*Jika masih salah, ketik:* ubah {n} [data yang benar]"]),
             f"*Jika galon sudah diantar, ketik:* sudah {n}",
         ),
     )
@@ -154,11 +202,14 @@ def pengingat(antrean: list[dict], jam: str) -> str:
 
 
 # --------------------------------------------------------- 5. sudah kirim
-def konfirmasi_sudah(hasil: dict[str, list[int]], sisa: list[dict]) -> str:
+def konfirmasi_sudah(hasil: dict[str, list[int]], sisa: list[dict], jeda_detik: int = 0,
+                     semua: bool = False) -> str:
     bagian = []
     if hasil["berhasil"]:
         nomor = ", ".join(f"#{n}" for n in hasil["berhasil"])
         bagian.append(f"🚚 *PENGANTARAN SELESAI — GLUKGALON*\n\n*Status:* {nomor} → Sudah Dikirim")
+    elif semua:
+        bagian.append("⚠️ *TIDAK ADA STATUS YANG BERUBAH*\n\nTidak ada galon yang belum diantar.")
     else:
         bagian.append("⚠️ *TIDAK ADA STATUS YANG BERUBAH*")
     catatan = []
@@ -175,6 +226,12 @@ def konfirmasi_sudah(hasil: dict[str, list[int]], sisa: list[dict]) -> str:
                       + "\n\n".join(_ringkas_satu_baris(p) for p in sisa))
     else:
         bagian.append("*Antrean kosong:* semua galon sudah diantar.")
+
+    if hasil["berhasil"] and jeda_detik:
+        bagian.append(_info_jeda(
+            f"{nomor} akan ditandai sudah diantar dalam {teks_jeda(jeda_detik)}.",
+            "*Salah nomor:* ketik batal, lalu kirim ulang dengan nomor yang benar",
+        ))
 
     panduan = ["*Ada pembeli baru?* Kirim saja chat pesanannya kapan pun.",
                "- *Contoh:* sherlly kamar 5 kos pb 2 aqua"]
@@ -223,8 +280,9 @@ def bantuan(nama_warung: str) -> str:
         f"🤖 *GLUKGALON — Asisten Galon {nama_warung}*",
         "Yang bisa Ibu kirim:",
         "*Catat pesanan* (bebas, satu pesan)\n- sherlly kamar 5 kos pb 2 le minerale",
+        "*Koreksi sebelum tersimpan* (1 menit 30 detik)\n- kamar 8 jumlah 3  atau  batal",
         "*Ubah pesanan*\n- ubah 7 kamar 8 jumlah 3",
-        "*Tandai sudah diantar*\n- sudah 7  atau  sudah 7, 8",
+        "*Tandai sudah diantar*\n- sudah 7  atau  sudah 7, 8  atau  sudah semua",
         "*Lihat antrean*\n- antrean",
         "*Atur durasi pengingat*\n- ingatkan [1–60] menit",
         _panduan("Mulai saja dengan mengirim pesanan pertama hari ini.", semua_perintah=False),
@@ -300,9 +358,12 @@ def info_interval(menit: int, jam_buka: int, jam_tutup: int) -> str:
     )
 
 
-def dibatalkan() -> str:
+def dibatalkan(daftar: list[str] | None = None) -> str:
+    isi = ("*Yang dibatalkan:*\n" + _daftar(daftar)) if daftar else \
+        "Tidak ada pesanan atau perubahan yang sedang menunggu disimpan."
     return _gabung(
-        "🗑️ *DRAF PESANAN DIBATALKAN*",
+        "🗑️ *DIBATALKAN — GLUKGALON*",
+        isi,
         _panduan("*Kirim pesanan baru kapan saja, contoh:* sherlly kamar 5 kos pb 2 aqua"),
     )
 

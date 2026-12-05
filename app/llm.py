@@ -49,7 +49,9 @@ SKEMA_PESANAN = {
 
 PROMPT_PESANAN = """Kamu adalah GlukGalon, asisten pencatat pesanan galon air minum untuk {warung}
 (Dusun Trini, Yogyakarta). Pemilik warung mengetik pesanan pembeli dengan cepat,
-singkat, sering salah ketik, tanpa format baku. Tugasmu: ekstrak data ke JSON.
+singkat, sering salah ketik, tanpa format baku, dan bisa memakai bahasa daerah apa pun
+(Jawa, Sunda, Madura, dll.) atau campuran dengan bahasa Indonesia. Pahami maknanya sendiri,
+termasuk angka dalam bahasa daerah, lalu tulis angka dalam DIGIT. Tugasmu: ekstrak data ke JSON.
 
 Field:
 - jenis: "pesanan" jika teks berisi pesanan galon; "bukan_pesanan" jika sapaan/obrolan/pertanyaan.
@@ -74,6 +76,9 @@ ATURAN PENTING:
    berbahasa Indonesia untuk pemilik warung (mis. "Angka 5 dan 3: mana nomor kamar, mana jumlah galon?").
    Jika ambigu, tetap isi field yang yakin saja dan kosongkan yang ragu.
 4. Jika jumlah tidak disebut sama sekali, isi 0 (sistem akan bertanya ke pemilik).
+5. Jika kamu RAGU arti sebuah kata atau angka (mis. kata bahasa daerah yang tidak umum),
+   JANGAN menebak: set ambigu=true dan tulis alasan_ambigu sebagai pertanyaan konfirmasi singkat
+   kepada pemilik, mis. "Apakah maksud Ibu 1 galon Aqua?" atau "Kata 'pitu' maksudnya kamar 7?".
 """
 
 PROMPT_KLARIFIKASI = """
@@ -97,9 +102,37 @@ Kembalikan DATA PESANAN LENGKAP SETELAH DIUBAH dalam JSON (field sama seperti da
 """
 
 
+SKEMA_PERINTAH = {
+    "type": "object",
+    "properties": {
+        "jenis": {"type": "string", "enum": ["sudah", "sudah_semua", "ubah", "ingatkan",
+                                              "pesanan", "lainnya"]},
+        "nomor": {"type": "array", "items": {"type": "integer"}},
+        "menit": {"type": "integer"},
+        "data_baru": {"type": "string"},
+    },
+    "required": ["jenis", "nomor", "menit", "data_baru"],
+}
+
+PROMPT_PERINTAH = """Kamu adalah GlukGalon, asisten pencatat pesanan galon untuk {warung}.
+Pemilik mengirim perintah singkat yang tidak terbaca aturan kode, mungkin memakai bahasa daerah
+(Jawa, Sunda, Madura, dll.) atau salah ketik. Tentukan maksudnya:
+- "sudah": menandai pesanan SUDAH DIANTAR. Isi nomor dengan nomor pesanan dalam DIGIT
+  (mis. "sudah loro karo telu" -> [2, 3]).
+- "sudah_semua": semua antrean sudah diantar.
+- "ubah": mengubah pesanan. nomor = [nomor pesanan], data_baru = data yang diubah dalam
+  bahasa Indonesia dengan angka DIGIT (mis. "ubah siji kamar wolu" -> nomor [1], data_baru "kamar 8").
+- "ingatkan": mengatur durasi pengingat; menit = durasi dalam menit (mis. "ingatkan limo menit" -> 5).
+- "pesanan": ternyata pesanan galon baru (mis. "sudah bayar ... kos ... aqua").
+- "lainnya": maksud tidak jelas. JANGAN menebak nomor.
+Field yang tidak dipakai: nomor [], menit 0, data_baru "".
+"""
+
+
 class Ekstraktor(Protocol):
     def ekstrak_pesanan(self, teks: str, klarifikasi: bool = False) -> dict: ...
     def ekstrak_perubahan(self, lama: dict, instruksi: str) -> dict: ...
+    def pahami_perintah(self, teks: str) -> dict: ...
 
 
 class GeminiEkstraktor:
@@ -125,13 +158,13 @@ class GeminiEkstraktor:
             )
         return self._client
 
-    def _panggil(self, prompt: str) -> dict:
+    def _panggil(self, prompt: str, skema: dict | None = None) -> dict:
         from google.genai import errors, types
 
         client = self._get_client()
         config = types.GenerateContentConfig(
             response_mime_type="application/json",
-            response_json_schema=SKEMA_PESANAN,
+            response_json_schema=skema or SKEMA_PESANAN,
             temperature=0,
         )
         models = [m for m in (self.model, self.fallback_model) if m]
@@ -186,3 +219,8 @@ class GeminiEkstraktor:
             instruksi=instruksi.replace('"', "'"),
         )
         return self._panggil(prompt)
+
+    def pahami_perintah(self, teks: str) -> dict:
+        prompt = PROMPT_PERINTAH.format(warung=settings.warung_name)
+        prompt += f'\nPESAN DARI PEMILIK:\n"""\n{teks}\n"""'
+        return self._panggil(prompt, SKEMA_PERINTAH)

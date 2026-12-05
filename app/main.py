@@ -40,6 +40,9 @@ bot = GlukGalon()
 async def lifespan(app: FastAPI):
     db.init_db()
     sched = buat_scheduler()
+    # simpan permanen data yang jeda 1 menit 30 detiknya sudah habis (cek tiap 10 detik)
+    sched.add_job(bot.simpan_yang_jatuh_tempo, "interval", seconds=10, id="simpan_tertunda",
+                  replace_existing=True, coalesce=True, max_instances=1)
     sched.start()
     log.info("GlukGalon v%s siap | model=%s | pengingat jam %02d-%02d %s | dry_run=%s",
              __version__, settings.gemini_model,
@@ -49,6 +52,10 @@ async def lifespan(app: FastAPI):
         log.warning("GEMINI_API_KEY kosong: pencatatan pesanan akan membalas 'layanan AI sibuk'.")
     yield
     sched.shutdown(wait=False)
+    # server dimatikan: jangan sampai pesanan yang masih ditahan hilang
+    jumlah = bot.simpan_semua_sekarang()
+    if jumlah:
+        log.info("Server berhenti: %s data yang masih ditahan langsung disimpan.", jumlah)
 
 
 app = FastAPI(title="GlukGalon", version=__version__, lifespan=lifespan)

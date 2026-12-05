@@ -54,3 +54,28 @@ def test_parse_ubah_sederhana_terbilang():
 ])
 def test_angka_ambigu(teks, ambigu):
     assert bool(angka_ambigu(teks)) is ambigu
+
+
+@pytest.mark.parametrize("teks", ["ya", "Ya.", "iya", "ok", "oke", "sip", "nggih", "inggih", "ya simpan", "benar"])
+def test_konfirmasi_ya(teks):
+    assert kenali_perintah(teks).jenis == "konfirmasi"
+
+
+@pytest.mark.parametrize("teks", ["ya sherlly kamar 5 kos pb 2 aqua", "yanto kamar 5 kos pb 2 aqua"])
+def test_bukan_konfirmasi(teks):
+    assert kenali_perintah(teks).jenis == "pesanan"
+
+
+
+@pytest.mark.parametrize("teks", ["sudah semua", "sudah semuanya", "Sudah diantar semua", "semua sudah diantar"])
+def test_sudah_semua(teks):
+    assert kenali_perintah(teks).jenis == "sudah_semua"
+
+
+def test_perintah_yang_diserahkan_ke_ai():
+    assert kenali_perintah("sudah loro karo telu").jenis == "sudah_belum_jelas"
+    cmd = kenali_perintah("ubah siji kamar wolu")
+    assert cmd.jenis == "format_salah" and cmd.sisa
+    cmd = kenali_perintah("ingatkan limo menit")
+    assert cmd.jenis == "format_salah" and cmd.sisa
+    assert kenali_perintah("ubah").sisa == "" and kenali_perintah("ingatkan").jenis == "interval_info"
