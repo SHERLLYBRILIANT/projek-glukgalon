@@ -3,6 +3,7 @@
 Bagian ini sengaja tidak memakai LLM supaya aturan penting selalu konsisten:
 - "sudah" hanya perintah jika DIIKUTI LANGSUNG nomor pesanan saja.
 - "ubah <nomor> <data>" dengan nomor angka/terbilang.
+- "ubah <data>" tanpa nomor (mis. "ubah kamar 8") -> koreksi data yang ditahan paling akhir.
 - deteksi angka ambigu (kamar vs jumlah).
 """
 
@@ -104,6 +105,9 @@ def kenali_perintah(teks: str) -> Perintah:
         while tokens and tokens[0] in {"pesanan", "no", "nomor", "nomer", "order"}:
             tokens.pop(0)
         nilai, pakai = parse_angka_dari(tokens, 0)
+        if nilai is None and tokens and tokens[0] in KUNCI_UBAH:
+            # "ubah kamar 8 jumlah 3" tanpa nomor -> berlaku ke data yang ditahan paling akhir
+            return Perintah("ubah", nomor=[], sisa=sisa.strip(" ,.:-"))
         if nilai is None:
             # mis. "ubah siji kamar wolu" (bahasa daerah) -> dibaca AI; kosong -> contoh format
             return Perintah("format_salah", perintah_asal="ubah", sisa=sisa if len(tokens) > 1 else "")

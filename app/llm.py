@@ -82,8 +82,11 @@ ATURAN PENTING:
 """
 
 PROMPT_KLARIFIKASI = """
-Teks di bawah terdiri dari PESAN AWAL pemilik dan JAWABAN KLARIFIKASI pemilik.
+Teks di bawah terdiri dari PESAN AWAL pemilik, PERTANYAAN BOT, dan JAWABAN KLARIFIKASI pemilik.
 Gabungkan keduanya; jika bertentangan, JAWABAN KLARIFIKASI yang benar.
+Jika JAWABAN KLARIFIKASI TIDAK menjawab PERTANYAAN BOT (mis. berupa pertanyaan balik, obrolan,
+atau tidak menyinggung hal yang ditanyakan), JANGAN anggap pesanan sudah jelas:
+set ambigu=true dan ulangi pertanyaan itu di alasan_ambigu.
 """
 
 PROMPT_UBAH = """Kamu adalah GlukGalon, asisten pencatat pesanan galon untuk {warung}.

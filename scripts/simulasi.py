@@ -32,7 +32,7 @@ SKENARIO = [
     ("1b. Angka terbilang + jebakan 'sudah bayar'", "sherlly sudah bayar dua aqua kamar 5 kos melati"),
     ("1b-ya. (Opsional) simpan sekarang", "ya"),
     ("1c. Multi-merk + terbilang", "dina kamar tujuh kos anggrek dua le minerale satu aqua"),
-    ("1c-koreksi. Koreksi selama jeda (tanpa AI)", "kamar 8"),
+    ("1c-koreksi. Koreksi selama jeda, wajib diawali ubah (tanpa AI)", "ubah kamar 8"),
     ("1c-ya. (Opsional) simpan sekarang", "ya"),
     ("2. Jebakan 'sudah dibayar' + angka ambigu -> klarifikasi", "sudah dibayar sherlly 5, 3 kos pb le mineral"),
     ("2b. Jawab klarifikasi -> dicatat, ditahan", "kamar 5 jumlah tiga"),

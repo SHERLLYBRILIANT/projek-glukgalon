@@ -79,3 +79,13 @@ def test_perintah_yang_diserahkan_ke_ai():
     cmd = kenali_perintah("ingatkan limo menit")
     assert cmd.jenis == "format_salah" and cmd.sisa
     assert kenali_perintah("ubah").sisa == "" and kenali_perintah("ingatkan").jenis == "interval_info"
+
+
+@pytest.mark.parametrize("teks,sisa", [
+    ("ubah kamar 8 jumlah 3", "kamar 8 jumlah 3"),
+    ("Ubah merk aqua", "merk aqua"),
+    ("ganti jumlah tiga", "jumlah tiga"),
+])
+def test_ubah_tanpa_nomor_untuk_data_ditahan(teks, sisa):
+    cmd = kenali_perintah(teks)
+    assert cmd.jenis == "ubah" and cmd.nomor == [] and cmd.sisa == sisa

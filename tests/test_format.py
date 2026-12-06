@@ -142,7 +142,7 @@ def test_pesanan_ditahan_sesuai_draft():
 
 ⏳ *Info:* pesanan disimpan otomatis dalam 1 menit 30 detik.
 - *Sudah benar:* biarkan saja, atau ketik ya
-- *Ada yang salah:* kirim koreksi, contoh: kamar 8 jumlah 3
+- *Ada yang salah:* ketik ubah, contoh: ubah kamar 8 jumlah 3
 - *Tidak jadi:* ketik batal
 
 📌 *Panduan / Langkah Selanjutnya:*

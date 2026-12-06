@@ -87,7 +87,7 @@ Isi `OWNER_WA_NUMBER`, `OWNER_NAME`, `WARUNG_NAME` sekarang. `GEMINI_API_KEY` da
 ```powershell
 pytest -q
 ```
-Harus muncul `197 passed`. Tes ini memakai AI palsu, jadi belum butuh API key.
+Harus muncul `198 passed`. Tes ini memakai AI palsu, jadi belum butuh API key.
 
 ---
 

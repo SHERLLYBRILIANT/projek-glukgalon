@@ -36,6 +36,15 @@ JAWABAN = {
         _p("Rina", "Mawar", "7", [("Aqua", 1)], ambigu=True, alasan="Apakah maksud Ibu 1 galon Aqua?"),
     "dina kamar tujuh kos anggrek sepuluh cleo":
         _p("Dina", "Anggrek", "tujuh", [("cleo", 10)]),
+    "rina kamar 3 kos melati aqua 1":
+        _p("Rina", "Melati", "3", [("Aqua", 1)]),
+    "rina kamar 3 kos melati toriyu 2":
+        _p("Rina", "Melati", "3", [("Toriyu", 2)], ambigu=True,
+           alasan="Merk Toriyu belum terdaftar. Apakah benar galon Toriyu?"),
+    "PESAN AWAL: rina kamar 3 kos melati toriyu 2\nJAWABAN KLARIFIKASI: iya benar":
+        _p("Rina", "Melati", "3", [("Toriyu", 2)]),
+    "PESAN AWAL: rina kamar 3 kos melati toriyu 2\nJAWABAN KLARIFIKASI: oke nanti dulu":
+        _p(jenis="bukan_pesanan"),
 }
 
 
@@ -46,9 +55,12 @@ class EkstraktorPalsu:
 
     def ekstrak_pesanan(self, teks, klarifikasi=False):
         self.panggilan += 1
+        self.teks_terakhir = teks
         if self.mati:
             raise LayananAITidakTersedia("429 RESOURCE_EXHAUSTED")
-        return JAWABAN[teks]
+        # baris PERTANYAAN BOT (v8.3) tidak dipakai sebagai kunci jawaban palsu
+        kunci = "\n".join(b for b in teks.split("\n") if not b.startswith("PERTANYAAN BOT: "))
+        return JAWABAN[kunci]
 
     def pahami_perintah(self, teks):
         self.panggilan += 1
@@ -162,7 +174,7 @@ def test_koreksi_dalam_jeda(bot):
     bot.proses(OWNER, "sherlly, 5, kos pb, le mineral, 2")
     lewati(bot, 60)
     panggilan = bot.ekstraktor.panggilan
-    r = bot.proses(OWNER, "kamar 8 jumlah 3")           # koreksi sederhana, tanpa AI
+    r = bot.proses(OWNER, "ubah kamar 8 jumlah 3")      # koreksi sederhana, tanpa AI
     assert bot.ekstraktor.panggilan == panggilan
     assert "PESANAN #1 DICATAT" in r and "Kamar: 5 → 8" in r
     lewati(bot, 60)                                     # jeda dihitung ulang setelah koreksi
@@ -170,6 +182,119 @@ def test_koreksi_dalam_jeda(bot):
     lewati(bot, 31)
     p = db.ambil_pesanan(1)
     assert p["no_kamar"] == "8" and p["items"] == [{"merk": "Le Minerale", "jumlah": 3}]
+
+
+def test_pesanan_baru_saat_ada_yang_ditahan_tidak_menimpa(bot):
+    bot.proses(OWNER, "sherlly, 5, kos pb, le mineral, 2")
+    lewati(bot, 30)
+    r = bot.proses(OWNER, "rina kamar 3 kos melati aqua 1")   # tanpa "ubah" -> pesanan baru
+    assert "PESANAN #2 DICATAT" in r and "Sudah dikoreksi" not in r
+    lewati(bot, 61)                                     # jeda #1 habis, #2 masih ditahan
+    p1 = db.ambil_pesanan(1)
+    assert p1["nama_pembeli"] == "Sherlly" and p1["no_kamar"] == "5"
+    assert db.ambil_pesanan(2) is None
+    lewati(bot, 30)
+    p2 = db.ambil_pesanan(2)
+    assert p2["nama_pembeli"] == "Rina" and p2["items"] == [{"merk": "Aqua", "jumlah": 1}]
+
+
+def test_potongan_koreksi_tanpa_ubah_tidak_menimpa(bot):
+    bot.proses(OWNER, "sherlly, 5, kos pb, le mineral, 2")
+    panggilan = bot.ekstraktor.panggilan
+    r = bot.proses(OWNER, "kamar 8 jumlah 3")
+    assert "KOREKSI PERLU DIAWALI" in r and "ubah kamar 8 jumlah 3" in r and "ubah 1 kamar 8" in r
+    assert bot.ekstraktor.panggilan == panggilan       # tanpa AI, tanpa draf
+    lewati(bot)
+    p = db.ambil_pesanan(1)
+    assert p["no_kamar"] == "5" and p["items"] == [{"merk": "Le Minerale", "jumlah": 2}]
+
+
+def test_ubah_tanpa_nomor_ke_yang_ditahan_paling_akhir(bot):
+    bot.proses(OWNER, "sherlly, 5, kos pb, le mineral, 2")
+    bot.proses(OWNER, "rina kamar 3 kos melati aqua 1")
+    r = bot.proses(OWNER, "ubah kamar 8")
+    assert "PESANAN #2 DICATAT" in r and "Kamar: 3 → 8" in r
+    lewati(bot, 91)
+    assert db.ambil_pesanan(1)["no_kamar"] == "5"      # #1 tidak tersentuh
+    assert db.ambil_pesanan(2)["no_kamar"] == "8"
+
+
+def test_ubah_nomor_ke_pesanan_ditahan_yang_lebih_lama(bot):
+    bot.proses(OWNER, "sherlly, 5, kos pb, le mineral, 2")
+    bot.proses(OWNER, "rina kamar 3 kos melati aqua 1")
+    r = bot.proses(OWNER, "ubah 1 jumlah 4")
+    assert "PESANAN #1 DICATAT" in r and "Le Minerale ×2 → Le Minerale ×4" in r
+    lewati(bot)
+    assert db.ambil_pesanan(1)["items"] == [{"merk": "Le Minerale", "jumlah": 4}]
+    assert db.ambil_pesanan(2)["no_kamar"] == "3"
+
+
+def test_ubah_tanpa_nomor_ke_perubahan_yang_ditahan(bot):
+    catat(bot, "sherlly, 5, kos pb, le mineral, 2")
+    bot.proses(OWNER, "ubah 1 kamar 9")
+    r = bot.proses(OWNER, "ubah jumlah 3")
+    assert "PESANAN #1 DIPERBARUI" in r
+    lewati(bot)
+    p = db.ambil_pesanan(1)
+    assert p["no_kamar"] == "9" and p["items"] == [{"merk": "Le Minerale", "jumlah": 3}]
+
+
+def test_ubah_tanpa_nomor_tanpa_data_ditahan(bot):
+    catat(bot, "sherlly, 5, kos pb, le mineral, 2")
+    r = bot.proses(OWNER, "ubah kamar 8")
+    assert "TIDAK ADA PESANAN YANG MENUNGGU" in r and "ubah [nomor pesanan]" in r
+    assert db.ambil_pesanan(1)["no_kamar"] == "5"
+
+
+def test_tanya_daftar_merk_saat_klarifikasi_tidak_menyimpan(bot):
+    r = bot.proses(OWNER, "rina kamar 3 kos melati toriyu 2")
+    assert "PERLU KLARIFIKASI" in r and "Toriyu belum terdaftar" in r
+    panggilan = bot.ekstraktor.panggilan
+    r = bot.proses(OWNER, "daftar galonnya apa aja?")       # pertanyaan, bukan jawaban
+    assert "DAFTAR MERK GALON" in r and "Aqua" in r and "masih menunggu klarifikasi" in r
+    assert "DICATAT" not in r
+    assert bot.ekstraktor.panggilan == panggilan            # tanpa AI
+    lewati(bot)
+    assert db.antrean_belum_dikirim() == []                  # tidak tersimpan diam-diam
+    r = bot.proses(OWNER, "iya benar")                       # baru sekarang dijawab
+    assert "PESANAN #1 DICATAT" in r
+    assert "PERTANYAAN BOT: Merk Toriyu belum terdaftar" in bot.ekstraktor.teks_terakhir
+    lewati(bot)
+    assert db.ambil_pesanan(1)["items"] == [{"merk": "Toriyu", "jumlah": 2}]
+
+
+def test_pertanyaan_balik_saat_klarifikasi_tidak_menyimpan(bot):
+    bot.proses(OWNER, "rina kamar 3 kos melati toriyu 2")
+    panggilan = bot.ekstraktor.panggilan
+    r = bot.proses(OWNER, "kok belum terdaftar")
+    assert "PESANAN MASIH MENUNGGU KLARIFIKASI" in r and "Toriyu belum terdaftar" in r
+    assert bot.ekstraktor.panggilan == panggilan
+    lewati(bot)
+    assert db.antrean_belum_dikirim() == []
+    assert "Draf pesanan" in bot.proses(OWNER, "batal")
+
+
+def test_jawaban_bukan_pesanan_saat_klarifikasi_tidak_menyimpan(bot):
+    bot.proses(OWNER, "rina kamar 3 kos melati toriyu 2")
+    r = bot.proses(OWNER, "oke nanti dulu")                  # AI: tidak menjawab klarifikasi
+    assert "PESANAN MASIH MENUNGGU KLARIFIKASI" in r
+    lewati(bot)
+    assert db.antrean_belum_dikirim() == []
+
+
+def test_tanya_daftar_merk_tanpa_klarifikasi(bot):
+    r = bot.proses(OWNER, "daftar merk galon")
+    assert "DAFTAR MERK GALON" in r and "Le Minerale" in r and "MENUNGGU" not in r
+    assert bot.ekstraktor.panggilan == 0
+
+
+@pytest.mark.parametrize("teks,tanya", [
+    ("daftar galonnya apa aja?", True), ("kok belum terdaftar", True), ("apa maksudnya", True),
+    ("kamar 5 jumlah tiga", False), ("iya benar", False), ("rina kamar 3 kos melati toriyu 2", False),
+])
+def test_deteksi_pertanyaan(teks, tanya):
+    from app.handler import _tampak_pertanyaan
+    assert _tampak_pertanyaan(teks) is tanya
 
 
 def test_batal_dalam_jeda_dan_nomor_tidak_bergeser(bot):
@@ -266,6 +391,17 @@ def test_sudah_salah_nomor_lalu_batal(bot):
     assert "Tanda sudah diantar #1" in bot.proses(OWNER, "batal")
     lewati(bot)
     assert db.ambil_pesanan(1)["status"] == "belum dikirim"
+
+
+def test_batal_hanya_membatalkan_yang_terakhir(bot):
+    catat(bot, "sherlly, 5, kos pb, le mineral, 2")
+    bot.proses(OWNER, "dina kamar tujuh kos anggrek sepuluh cleo")    # pesanan #2 masih ditahan
+    bot.proses(OWNER, "sudah 1")                                       # misal salah nomor
+    r = bot.proses(OWNER, "batal")
+    assert "Tanda sudah diantar #1" in r and "Masih menunggu disimpan otomatis" in r and "Pesanan #2" in r
+    lewati(bot)
+    assert db.ambil_pesanan(1)["status"] == "belum dikirim"           # tanda sudah dibatalkan
+    assert db.ambil_pesanan(2) is not None                             # pesanan #2 tetap tersimpan
 
 
 def test_sudah_semua(bot):

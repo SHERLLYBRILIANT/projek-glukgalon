@@ -17,8 +17,8 @@ selama masih ada galon yang belum diantar.
 | F-01 | Hanya nomor pemilik terdaftar yang diproses | `pemilik.no_wa` dicek di `/webhook` dan `handler.py`; nomor lain diabaikan |
 | F-02 | Ekstraksi pesanan dari teks bebas | Gemini (`google-genai`) + *structured JSON output*; mendukung beberapa merk per pesanan |
 | F-03 | Klarifikasi bila data kurang/ambigu | Validasi Python + deteksi angka tanpa label (mis. `sherlly 5, 3 kos pb …`) |
-| F-04 | **Ditahan 1 menit 30 detik sebelum disimpan (human-in-the-loop)** | Hasil bacaan AI tampil sebagai `PESANAN #N DICATAT` (nomor sudah dipesan) dengan blok `⏳ Info` yang menyebut sisa waktu jeda. Selama jeda pemilik bisa mengirim koreksi (`kamar 8 jumlah 3`) atau `batal`. Tanpa koreksi, data **otomatis** disimpan ke `pesanan` + `detail_pesanan` tanpa balasan tambahan (hemat kuota). `ya` opsional untuk menyimpan seketika |
-| F-05 | `ubah <nomor> <data>` | Tanpa AI untuk pola `kamar/jumlah/merk/nama/kos`; kalimat bebas memakai Gemini |
+| F-04 | **Ditahan 1 menit 30 detik sebelum disimpan (human-in-the-loop)** | Hasil bacaan AI tampil sebagai `PESANAN #N DICATAT` (nomor sudah dipesan) dengan blok `⏳ Info` yang menyebut sisa waktu jeda. Selama jeda pemilik bisa mengoreksi dengan awalan `ubah` (`ubah kamar 8 jumlah 3` untuk data yang ditahan paling akhir, atau `ubah 21 kamar 8`) atau `batal`. Pesan tanpa `ubah` selalu dibaca sebagai pesanan baru, jadi pesanan yang sedang ditahan tidak tertimpa. Tanpa koreksi, data **otomatis** disimpan ke `pesanan` + `detail_pesanan` tanpa balasan tambahan (hemat kuota). `ya` opsional untuk menyimpan seketika |
+| F-05 | `ubah <nomor> <data>` (selama jeda boleh tanpa nomor: `ubah kamar 8`) | Tanpa AI untuk pola `kamar/jumlah/merk/nama/kos`; kalimat bebas memakai Gemini |
 | F-06 | Pengingat gabungan tiap 1 jam | APScheduler; 1 pesan berisi semua antrean; hanya di jam buka warung |
 | F-06b | Durasi pengingat diatur pemilik lewat chat (v2) | `ingatkan [1–60] menit`; batas 1–60 menit, default 60; disimpan di DB & langsung berlaku tanpa restart |
 | F-07 | `sudah <nomor…>` | Tanpa AI; mendukung `sudah 7`, `sudah tujuh`, `sudah 7, 8`, `sudah tujuh dan delapan` |
@@ -26,8 +26,9 @@ selama masih ada galon yang belum diantar.
 Aturan penting:
 - **Angka terbilang selalu jadi angka**: `lima` → `5`, `dua belas` → `12` (jumlah, kamar, nomor pada `ubah`/`sudah`).
 - **Bahasa daerah** (Jawa, Sunda, dll.) dipahami oleh Gemini. Jika Gemini ragu, bot bertanya balik (mis. "Apakah maksud Ibu 1 galon Aqua?") alih-alih menebak.
-- **Human-in-the-loop dengan jeda 1 menit 30 detik**: pesanan baru, `ubah`, dan `sudah` tidak langsung disimpan permanen. Pemilik melihat hasilnya; diam berarti setuju, koreksi atau `batal` membatalkan. Tidak ada balasan tambahan, jadi kuota Fonnte tidak bertambah.
+- **Human-in-the-loop dengan jeda 1 menit 30 detik**: pesanan baru, `ubah`, dan `sudah` tidak langsung disimpan permanen. Pemilik melihat hasilnya; diam berarti setuju, `ubah ...` mengoreksi, `batal` membatalkan. Tidak ada balasan tambahan, jadi kuota Fonnte tidak bertambah.
 - **`sudah semua`** menandai seluruh antrean sudah diantar.
+- **Klarifikasi tidak tersimpan diam-diam**: selama bot menunggu klarifikasi, pertanyaan balik (mis. `daftar galonnya apa aja?`, `kok belum terdaftar`) tidak dianggap jawaban. Bot menampilkan daftar merk yang dikenali atau mengulang pertanyaannya, dan pesanan baru dicatat setelah dijawab (mis. `iya`).
 - **Perintah yang tidak terbaca aturan kode** (mis. `sudah papat`, `ubah siji kamar wolu`, `ingatkan limo menit`) dibaca oleh Gemini. Jika Gemini ragu, bot menampilkan contoh format, tidak menebak.
 - **Jebakan kata "sudah"**: `sudah dibayar sherlly …` atau `sherlly sudah bayar dua aqua …` tetap dicatat sebagai **pesanan baru**. Konfirmasi antar hanya jika setelah `sudah` **hanya ada nomor pesanan**.
 - Setiap balasan diakhiri bagian **`📌 Panduan / Langkah Selanjutnya:`**. Langkahnya bernomor (1. 2. 3.),
@@ -38,7 +39,7 @@ Aturan penting:
   isi dan perintah yang diketik ditulis biasa. Aturan ini dijaga oleh `tests/test_format.py`.
 - Jika Gemini limit/timeout, bot membalas pesan "layanan AI sedang sibuk" + instruksi kirim ulang 1–2 menit lagi. Perintah `sudah`, `antrean`, dan `ubah` sederhana **tetap jalan tanpa AI**.
 
-Perintah lain: `antrean` (lihat antrean), `bantuan` (menu), `batal` (batalkan pesanan/perubahan yang masih dalam jeda atau draf klarifikasi), `ya` (opsional: simpan seketika),
+Perintah lain: `antrean` (lihat antrean), `bantuan` (menu), `batal` (batalkan data **terakhir** yang masih dalam jeda atau draf klarifikasi; data lain tetap tersimpan otomatis), `ya` (opsional: simpan seketika),
 `pengingat` (lihat durasi pengingat), `ingatkan <1–60> menit` (ubah durasi; angka boleh terbilang).
 
 ---
@@ -121,7 +122,7 @@ py -m venv venv
 pip install -r requirements.txt
 copy .env.example .env
 # isi GEMINI_API_KEY, FONNTE_TOKEN, OWNER_WA_NUMBER, OWNER_NAME, WARUNG_NAME
-pytest -q                   # 197 passed (offline)
+pytest -q                   # 198 passed (offline)
 ```
 
 ## ▶️ Menjalankan FastAPI + ngrok
@@ -177,6 +178,8 @@ Skenario yang dijalankan & hasil yang diharapkan:
 | `ya` *(opsional)* | ✅ Disimpan seketika |
 | `sherlly sudah bayar dua aqua kamar 5 kos melati` | ✅ Dicatat (bukan konfirmasi), Aqua ×**2**, kamar **5** |
 | `dina kamar tujuh kos anggrek dua le minerale satu aqua` | ✅ Dicatat: kamar **7**, 2 merk |
+| `ubah kamar 8` *(selama jeda)* | ✅ Pesanan yang ditahan paling akhir dikoreksi ke kamar **8**, jeda dihitung ulang |
+| `rina kamar 3 kos melati aqua 1` *(selama jeda)* | ✅ Pesanan **baru** dengan nomor sendiri; pesanan yang ditahan tidak tertimpa |
 | `sudah dibayar sherlly 5, 3 kos pb le mineral` | ❓ Klarifikasi: angka 5 & 3 mana kamar/jumlah, **tidak disimpan** |
 | `kamar 5 jumlah tiga` | ✅ Draf tadi dicatat dengan jumlah **3** |
 | `budi kos mawar 2 cleo` → `batal` | ❓ Nomor kamar belum ada → 🗑️ dibatalkan |

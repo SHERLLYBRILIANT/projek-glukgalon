@@ -5,6 +5,10 @@ setiap perubahan data (pesanan baru, ubah, sudah) DITAHAN selama JEDA_SIMPAN_DET
 (1 menit 30 detik). Selama jeda, hasil bacaan sudah tampil di WhatsApp dan pemilik
 bisa mengirim koreksi atau "batal". Jika tidak ada koreksi, data disimpan permanen
 secara otomatis tanpa pesan tambahan (hemat kuota Fonnte).
+
+v8.2 - koreksi selama jeda WAJIB diawali "ubah" ("ubah kamar 8" untuk data yang ditahan
+paling akhir, atau "ubah 21 kamar 8"). Pesan tanpa "ubah" selalu dibaca sebagai pesanan
+baru, sehingga data yang sedang ditahan tidak pernah tertimpa.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from . import templates as tpl
 from .angka import KHUSUS, SATUAN, tokenize
 from .config import normalisasi_nomor, settings
 from .llm import Ekstraktor, GeminiEkstraktor, LayananAITidakTersedia
-from .parser import (_KATA_MERK, kenali_perintah, parse_ubah_sederhana,
+from .parser import (_KATA_MERK, MERK_DIKENAL, kenali_perintah, parse_ubah_sederhana,
                      validasi_pesanan)
 
 log = logging.getLogger("glukgalon.handler")
@@ -33,6 +37,8 @@ JEDA_SIMPAN_DETIK = 90             # data ditahan 1 menit 30 detik sebelum disim
 class Draf:
     teks: str
     waktu: float
+    dibuat: float = 0.0
+    poin: list[str] = field(default_factory=list)   # pertanyaan klarifikasi yang belum dijawab
 
 
 @dataclass
@@ -41,6 +47,7 @@ class PesananTertunda:
     data: dict
     pesan_asli: str
     batas: float
+    dibuat: float = 0.0
 
 
 @dataclass
@@ -48,12 +55,14 @@ class UbahTertunda:
     id_pesanan: int
     data: dict
     batas: float
+    dibuat: float = 0.0
 
 
 @dataclass
 class SudahTertunda:
     nomor: list[int]
     batas: float
+    dibuat: float = 0.0
 
 
 @dataclass
@@ -73,6 +82,11 @@ class GlukGalon:
         self._tertunda: dict[int, Tertunda] = {}    # id_pemilik -> perubahan yang masih dalam jeda
         self._lock = threading.RLock()
         self.jam = time.time                         # bisa diganti di tes
+        self._nomor_urut = 0                         # urutan aksi, untuk "batal" yang terakhir
+
+    def _urutan(self) -> int:
+        self._nomor_urut += 1
+        return self._nomor_urut
 
     # ------------------------------------------------------------ entry point
     def proses(self, pengirim: str, teks: str) -> str | None:
@@ -105,6 +119,8 @@ class GlukGalon:
             nomor = [p["id_pesanan"] for p in db.antrean_belum_dikirim(id_pemilik)]
             return self._sudah(id_pemilik, nomor, semua=True)
         if cmd.jenis == "ubah":
+            if not cmd.nomor:                 # "ubah kamar 8" -> data yang ditahan paling akhir
+                return self._ubah_terakhir(id_pemilik, cmd.sisa)
             return self._ubah(id_pemilik, cmd.nomor[0], cmd.sisa)
         if cmd.jenis == "interval":
             return self._atur_interval(id_pemilik, cmd.nomor[0])
@@ -118,7 +134,12 @@ class GlukGalon:
         if cmd.jenis == "batal":
             return self._batal(id_pemilik)
         if cmd.jenis == "konfirmasi":   # "ya" tidak wajib; hanya mempercepat penyimpanan
+            if self._draf_paling_baru(id_pemilik):
+                return self._pesanan(id_pemilik, teks)   # v8.3: "iya" = jawaban klarifikasi
             return self._simpan_sekarang(id_pemilik)
+        if cmd.jenis == "format_salah" and cmd.perintah_asal == "ubah" and cmd.sisa \
+                and self._ditahan_terakhir(id_pemilik) is not None:
+            return self._ubah_terakhir(id_pemilik, cmd.sisa)   # "ubah jadi 3 galon" tanpa nomor
         if cmd.jenis == "format_salah":
             return tpl.format_perintah_salah(cmd.perintah_asal)
         return self._pesanan(id_pemilik, teks)
@@ -201,14 +222,33 @@ class GlukGalon:
         return tpl.disimpan_sekarang()
 
     def _batal(self, id_pemilik: int) -> str:
-        ada_draf = self._draf.pop(id_pemilik, None) is not None
-        t = self._tertunda.pop(id_pemilik, None) or Tertunda()
-        batal = ([f"Pesanan #{p.id_pesanan}" for p in t.pesanan]
+        """Batalkan HANYA data terakhir yang masih ditahan (bukan semuanya).
+
+        Contoh: pesanan #22 baru dicatat, lalu "sudah 12" salah ketik -> "batal" hanya
+        membatalkan tanda sudah #12; pesanan #22 tetap akan tersimpan.
+        """
+        t = self._tertunda.get(id_pemilik) or Tertunda()
+        kandidat = ([(p.dibuat, f"Pesanan #{p.id_pesanan}", t.pesanan, p) for p in t.pesanan]
+                    + [(u.dibuat, f"Perubahan pesanan #{u.id_pesanan}", t.ubah, u) for u in t.ubah]
+                    + [(s.dibuat, "Tanda sudah diantar " + ", ".join(f"#{n}" for n in s.nomor), t.sudah, s)
+                       for s in t.sudah])
+        draf = self._draf.get(id_pemilik)
+        if draf:
+            kandidat.append((draf.dibuat, "Draf pesanan yang sedang diklarifikasi", None, None))
+        if not kandidat:
+            return tpl.dibatalkan([])
+        _, label, wadah, obj = max(kandidat, key=lambda k: k[0])
+        if wadah is None:
+            self._draf.pop(id_pemilik, None)
+        else:
+            wadah.remove(obj)
+            if t.kosong():
+                self._tertunda.pop(id_pemilik, None)
+        masih = ([f"Pesanan #{p.id_pesanan}" for p in t.pesanan]
                  + [f"Perubahan pesanan #{u.id_pesanan}" for u in t.ubah]
                  + ["Tanda sudah diantar " + ", ".join(f"#{n}" for n in s.nomor) for s in t.sudah])
-        if ada_draf:
-            batal.append("Draf pesanan yang sedang diklarifikasi")
-        return tpl.dibatalkan(batal)
+        log.info("Dibatalkan: %s", label)
+        return tpl.dibatalkan([label], masih)
 
     def _tertunda_pesanan(self, id_pemilik: int, id_pesanan: int) -> PesananTertunda | None:
         t = self._tertunda.get(id_pemilik)
@@ -228,18 +268,30 @@ class GlukGalon:
 
     def _pesanan(self, id_pemilik: int, teks: str) -> str:
         draf = self._ambil_draf(id_pemilik)
-        t = self._tertunda.get(id_pemilik)
         lengkap_baru = _tampak_pesanan_lengkap(teks)
         if draf and lengkap_baru:
             draf = None  # pemilik mengirim ulang pesanan lengkap -> proses sebagai pesan baru
 
-        # Koreksi untuk pesanan terakhir yang masih dalam jeda (mis. "kamar 8 jumlah 3")
-        koreksi = parse_ubah_sederhana(teks) is not None
-        if not draf and t and t.pesanan and (koreksi or not lengkap_baru):
-            return self._koreksi(id_pemilik, t.pesanan[-1], teks)
+        # v8.3: pertanyaan balik (mis. "daftar galonnya apa aja?") BUKAN jawaban klarifikasi.
+        # Draf tetap menunggu dan tidak pernah tersimpan dari pertanyaan.
+        if not lengkap_baru and _tanya_daftar_merk(teks):
+            return tpl.daftar_merk(sorted(set(MERK_DIKENAL.values())),
+                                   draf.poin if draf else None, draf.teks if draf else None)
+        if draf and _tampak_pertanyaan(teks):
+            return tpl.klarifikasi_masih_menunggu(draf.poin, draf.teks)
+
+        # v8.2: pesan tanpa "ubah" TIDAK pernah menimpa data yang ditahan. Jika isinya hanya
+        # potongan koreksi (mis. "kamar 8 jumlah 3"), ingatkan pemilik untuk memakai "ubah".
+        terakhir = self._ditahan_terakhir(id_pemilik)
+        if not draf and terakhir is not None and not lengkap_baru \
+                and parse_ubah_sederhana(teks) is not None:
+            return tpl.koreksi_pakai_ubah(terakhir.id_pesanan, teks)
 
         if draf:
-            teks_llm = f"PESAN AWAL: {draf.teks}\nJAWABAN KLARIFIKASI: {teks}"
+            tanya = " ".join(draf.poin)
+            teks_llm = (f"PESAN AWAL: {draf.teks}\n"
+                        + (f"PERTANYAAN BOT: {tanya}\n" if tanya else "")
+                        + f"JAWABAN KLARIFIKASI: {teks}")
             pesan_asli = f"{draf.teks} | klarifikasi: {teks}"
         else:
             teks_llm = teks
@@ -251,20 +303,48 @@ class GlukGalon:
             log.warning("AI tidak tersedia: %s", e)
             return tpl.ai_tidak_tersedia(teks)
 
-        if data.get("jenis") == "bukan_pesanan" and not draf:
+        if data.get("jenis") == "bukan_pesanan":
+            if draf:                         # jawaban tidak menjawab klarifikasi -> draf tetap menunggu
+                return tpl.klarifikasi_masih_menunggu(draf.poin, draf.teks)
             return tpl.bukan_pesanan(teks)
 
         hasil = validasi_pesanan(data, teks, cek_heuristik=not draf)
         if not hasil.lengkap:
-            self._draf[id_pemilik] = Draf(teks=pesan_asli, waktu=self.jam())
+            self._draf[id_pemilik] = Draf(teks=pesan_asli, waktu=self.jam(), dibuat=self._urutan(),
+                                          poin=hasil.poin_kurang)
             return tpl.minta_klarifikasi(hasil.poin_kurang, pesan_asli)
 
         self._draf.pop(id_pemilik, None)
         p = PesananTertunda(id_pesanan=db.reservasi_id_pesanan(), data=hasil.data,
-                            pesan_asli=pesan_asli, batas=self.jam() + JEDA_SIMPAN_DETIK)
+                            pesan_asli=pesan_asli, batas=self.jam() + JEDA_SIMPAN_DETIK,
+                            dibuat=self._urutan())
         self._antre(id_pemilik).pesanan.append(p)
         log.info("Pesanan #%s ditahan %s detik: %s", p.id_pesanan, JEDA_SIMPAN_DETIK, p.data)
         return tpl.pesanan_ditahan(p.id_pesanan, p.data, JEDA_SIMPAN_DETIK)
+
+    def _draf_paling_baru(self, id_pemilik: int) -> bool:
+        """True jika aksi terakhir pemilik adalah pertanyaan klarifikasi yang belum dijawab."""
+        draf = self._ambil_draf(id_pemilik)
+        if draf is None:
+            return False
+        t = self._tertunda.get(id_pemilik) or Tertunda()
+        lain = [x.dibuat for x in (*t.pesanan, *t.ubah, *t.sudah)]
+        return not lain or draf.dibuat > max(lain)
+
+    def _ditahan_terakhir(self, id_pemilik: int) -> PesananTertunda | UbahTertunda | None:
+        """Pesanan baru / perubahan yang paling akhir masuk jeda (sasaran "ubah" tanpa nomor)."""
+        t = self._tertunda.get(id_pemilik)
+        if not t or not (t.pesanan or t.ubah):
+            return None
+        return max([*t.pesanan, *t.ubah], key=lambda x: x.dibuat)
+
+    def _ubah_terakhir(self, id_pemilik: int, instruksi: str) -> str:
+        sasaran = self._ditahan_terakhir(id_pemilik)
+        if sasaran is None:
+            return tpl.ubah_tanpa_nomor()
+        if isinstance(sasaran, PesananTertunda):
+            return self._koreksi(id_pemilik, sasaran, instruksi)
+        return self._ubah(id_pemilik, sasaran.id_pesanan, instruksi)
 
     def _koreksi(self, id_pemilik: int, p: PesananTertunda, teks: str) -> str:
         baru = _terapkan_ubah_sederhana(p.data, teks)
@@ -283,6 +363,7 @@ class GlukGalon:
         p.data = baru
         p.pesan_asli = f"{p.pesan_asli} | koreksi: {teks}"
         p.batas = self.jam() + JEDA_SIMPAN_DETIK      # jeda dihitung ulang setelah koreksi
+        p.dibuat = self._urutan()                      # koreksi = aksi terakhir (untuk "batal")
         return tpl.pesanan_ditahan(p.id_pesanan, p.data, JEDA_SIMPAN_DETIK, perubahan)
 
     # ------------------------------------------------------------ interval
@@ -311,7 +392,8 @@ class GlukGalon:
                 hasil["berhasil"].append(n)
         if hasil["berhasil"]:
             self._antre(id_pemilik).sudah.append(
-                SudahTertunda(nomor=hasil["berhasil"], batas=self.jam() + JEDA_SIMPAN_DETIK))
+                SudahTertunda(nomor=hasil["berhasil"], batas=self.jam() + JEDA_SIMPAN_DETIK,
+                              dibuat=self._urutan()))
         sisa = [p for p in db.antrean_belum_dikirim(id_pemilik)
                 if p["id_pesanan"] not in hasil["berhasil"] and p["id_pesanan"] not in sedang_ditahan]
         log.info("Sudah %s ditahan %s detik -> %s", nomor, JEDA_SIMPAN_DETIK, hasil)
@@ -349,7 +431,7 @@ class GlukGalon:
         if sebelumnya:
             t.ubah.remove(sebelumnya)
         t.ubah.append(UbahTertunda(id_pesanan=id_pesanan, data=baru,
-                                   batas=self.jam() + JEDA_SIMPAN_DETIK))
+                                   batas=self.jam() + JEDA_SIMPAN_DETIK, dibuat=self._urutan()))
         tampil = {**lama, **baru}
         log.info("Perubahan #%s ditahan %s detik: %s", id_pesanan, JEDA_SIMPAN_DETIK, perubahan)
         return tpl.pesanan_diubah(tampil, perubahan, jeda_detik=JEDA_SIMPAN_DETIK)
@@ -362,6 +444,27 @@ def _tampak_pesanan_lengkap(teks: str) -> bool:
     ada_merk = bool(tokens & _KATA_MERK)
     ada_angka = any(t.isdigit() or (t in SATUAN and t != "se") or t in KHUSUS for t in tokens)
     return ada_kos and ada_merk and ada_angka and len(tokens) >= 5
+
+
+_KATA_TANYA = {"apa", "apakah", "gimana", "bagaimana", "kenapa", "mengapa", "napa", "kok",
+               "emang", "memang", "mana", "manakah", "siapa", "kapan", "bisakah", "bolehkah"}
+
+
+def _tampak_pertanyaan(teks: str) -> bool:
+    """Pertanyaan balik dari pemilik, mis. "daftar galonnya apa aja?" atau "kok belum terdaftar"."""
+    t = teks.strip().lower()
+    kata = t.replace("?", " ").split()
+    return t.endswith("?") or bool(kata and kata[0] in _KATA_TANYA) \
+        or any(f in t for f in ("apa aja", "apa saja", "apa ya", "maksudnya"))
+
+
+def _tanya_daftar_merk(teks: str) -> bool:
+    kata = set(teks.lower().replace("?", " ").replace(",", " ").split())
+    soal_merk = bool(kata & {"merk", "merek", "galon", "galonnya", "merknya", "mereknya"})
+    minta_daftar = bool(kata & {"daftar", "list", "terdaftar", "tersedia"}) \
+        or any(f in teks.lower() for f in ("apa aja", "apa saja", "ada apa"))
+    return soal_merk and minta_daftar and _tampak_pertanyaan(teks) or (
+        soal_merk and bool(kata & {"daftar", "list"}) and len(kata) <= 4)
 
 
 def _terapkan_ubah_sederhana(lama: dict, instruksi: str) -> dict | None:

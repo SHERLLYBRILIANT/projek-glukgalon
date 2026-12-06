@@ -9,7 +9,7 @@ Aturan tampilan (v5):
   (kecuali balasan bantuan itu sendiri). Di dalam Panduan: hanya judulnya yang ber-📌; langkahnya
   bernomor (1. 2. 3.) dan keterangan/contoh di bawah tiap langkah berpoin "- " (menjorok).
 - Balasan yang ditahan dulu (pesanan baru, ubah, sudah) memuat blok "⏳ *Info:*" sebelum Panduan:
-  kapan disimpan otomatis, lalu pilihan "Sudah benar" / koreksi / batal. Tidak tampil jika jeda 0.
+  kapan disimpan otomatis, lalu pilihan "Sudah benar" / ubah / batal. Tidak tampil jika jeda 0.
 """
 
 from __future__ import annotations
@@ -100,7 +100,7 @@ def pesanan_dicatat(p: dict, jeda_detik: int = 0, perubahan: list[str] | None = 
     if jeda_detik:
         bagian.append(_info_jeda(
             f"pesanan disimpan otomatis dalam {teks_jeda(jeda_detik)}.",
-            "*Ada yang salah:* kirim koreksi, contoh: kamar 8 jumlah 3",
+            "*Ada yang salah:* ketik ubah, contoh: ubah kamar 8 jumlah 3",
             "*Tidak jadi:* ketik batal",
         ))
     bagian.append(_panduan(
@@ -117,6 +117,32 @@ def pesanan_ditahan(n: int, d: dict, jeda_detik: int, perubahan: list[str] | Non
     """Human-in-the-loop tanpa balasan tambahan: hasil bacaan AI tampil, disimpan setelah jeda."""
     p = {**d, "id_pesanan": n, "status": "belum dikirim"}
     return pesanan_dicatat(p, jeda_detik, perubahan)
+
+
+def koreksi_pakai_ubah(n: int, teks: str) -> str:
+    """v8.2: potongan koreksi tanpa "ubah" tidak lagi menimpa data yang sedang ditahan."""
+    return _gabung(
+        "ℹ️ *KOREKSI PERLU DIAWALI \"UBAH\"*",
+        f"Pesanan #{n} belum diubah. Pesan ini tidak dibaca sebagai pesanan baru karena datanya belum lengkap.",
+        _panduan(
+            f"*Untuk mengoreksi pesanan #{n}, ketik:* ubah {_potong(teks, 60)}",
+            f"- *Atau dengan nomor:* ubah {n} {_potong(teks, 60)}",
+            "*Untuk pesanan baru, sebutkan nama, kos, kamar, merk & jumlah, contoh:*",
+            "- sherlly kamar 5 kos pb 2 aqua",
+        ),
+    )
+
+
+def ubah_tanpa_nomor() -> str:
+    """"ubah kamar 8" saat tidak ada data yang ditahan -> nomor pesanan wajib disebut."""
+    return _gabung(
+        "ℹ️ *TIDAK ADA PESANAN YANG MENUNGGU DISIMPAN*",
+        _panduan(
+            "*Untuk mengubah pesanan yang sudah tersimpan, ketik:* ubah [nomor pesanan] [data yang benar]",
+            "- *Contoh:* ubah 7 kamar 8 jumlah 3",
+            "*Lihat nomor pesanan yang aktif, ketik:* antrean",
+        ),
+    )
 
 
 def tidak_ada_yang_ditahan() -> str:
@@ -147,6 +173,40 @@ def minta_klarifikasi(poin: list[str], pesan_asli: str, contoh: str | None = Non
             "*Untuk membatalkan pesanan ini, ketik:* batal",
         ),
     )
+
+
+def klarifikasi_masih_menunggu(poin: list[str], pesan_asli: str) -> str:
+    """v8.3: pertanyaan balik saat klarifikasi -> pesanan TETAP belum dicatat."""
+    return _gabung(
+        "❓ *PESANAN MASIH MENUNGGU KLARIFIKASI*",
+        f"*Pesan Ibu:*\n_\"{_potong(pesan_asli, 160)}\"_",
+        "*Pesanan belum dicatat karena:*\n" + (_daftar(poin) or "- Data pesanan belum lengkap."),
+        _panduan(
+            "*Balas dengan jawabannya, contoh:* kamar 5, jumlah 3",
+            "*Atau kirim ulang pesanan lengkap, contoh:* sherlly kamar 5 kos pb 3 le minerale",
+            "*Untuk membatalkan pesanan ini, ketik:* batal",
+        ),
+    )
+
+
+def daftar_merk(merk: list[str], poin: list[str] | None = None, pesan_asli: str | None = None) -> str:
+    """Jawaban "daftar galon apa aja?". Jika ada draf klarifikasi, draf tetap menunggu."""
+    bagian = [
+        "💧 *DAFTAR MERK GALON YANG DIKENALI*",
+        ", ".join(merk),
+        "Merk lain tetap boleh dicatat. Jika belum dikenali, GlukGalon akan bertanya dulu.",
+    ]
+    if pesan_asli:
+        bagian.append(f"*Pesanan yang masih menunggu klarifikasi:*\n_\"{_potong(pesan_asli, 160)}\"_\n"
+                      + (_daftar(poin or []) or "- Data pesanan belum lengkap."))
+        bagian.append(_panduan(
+            "*Jika data pesanan sudah benar, balas:* iya, benar",
+            "*Atau kirim ulang pesanan dengan merk lain, contoh:* sherlly kamar 5 kos pb 3 aqua",
+            "*Untuk membatalkan pesanan ini, ketik:* batal",
+        ))
+    else:
+        bagian.append(_panduan("*Untuk mencatat pesanan, contoh:* sherlly kamar 5 kos pb 2 aqua"))
+    return _gabung(*bagian)
 
 
 def klarifikasi_ubah(id_pesanan: int, poin: list[str]) -> str:
@@ -280,7 +340,7 @@ def bantuan(nama_warung: str) -> str:
         f"🤖 *GLUKGALON — Asisten Galon {nama_warung}*",
         "Yang bisa Ibu kirim:",
         "*Catat pesanan* (bebas, satu pesan)\n- sherlly kamar 5 kos pb 2 le minerale",
-        "*Koreksi sebelum tersimpan* (1 menit 30 detik)\n- kamar 8 jumlah 3  atau  batal",
+        "*Koreksi sebelum tersimpan* (1 menit 30 detik)\n- ubah kamar 8 jumlah 3  atau  batal",
         "*Ubah pesanan*\n- ubah 7 kamar 8 jumlah 3",
         "*Tandai sudah diantar*\n- sudah 7  atau  sudah 7, 8  atau  sudah semua",
         "*Lihat antrean*\n- antrean",
@@ -358,12 +418,13 @@ def info_interval(menit: int, jam_buka: int, jam_tutup: int) -> str:
     )
 
 
-def dibatalkan(daftar: list[str] | None = None) -> str:
+def dibatalkan(daftar: list[str] | None = None, masih: list[str] | None = None) -> str:
     isi = ("*Yang dibatalkan:*\n" + _daftar(daftar)) if daftar else \
         "Tidak ada pesanan atau perubahan yang sedang menunggu disimpan."
     return _gabung(
         "🗑️ *DIBATALKAN — GLUKGALON*",
         isi,
+        ("*Masih menunggu disimpan otomatis:*\n" + _daftar(masih)) if masih else "",
         _panduan("*Kirim pesanan baru kapan saja, contoh:* sherlly kamar 5 kos pb 2 aqua"),
     )
 
